@@ -1,6 +1,5 @@
 import base64
 import hashlib
-
 import streamlit as st
 
 from chatbot import generar_respuesta, transcribir_audio, texto_a_audio
@@ -30,13 +29,6 @@ def autoplay_audio(audio_bytes: bytes, playback_rate: float):
     )
 
 
-def queue_text_submit():
-    text = st.session_state.text_box.strip()
-    if text:
-        st.session_state.pending_text = text
-        st.session_state.text_box = ""
-
-
 defaults = {
     "messages": [],
     "last_audio_reply": None,
@@ -44,7 +36,6 @@ defaults = {
     "text_box": "",
     "audio_speed": 1.15,
     "last_audio_payload_hash": None,
-    "pending_text": None,
 }
 
 for key, value in defaults.items():
@@ -68,72 +59,85 @@ with st.sidebar:
         st.session_state.last_audio_reply = None
         st.session_state.last_played_audio_hash = None
         st.session_state.last_audio_payload_hash = None
-        st.session_state.pending_text = None
         st.session_state.text_box = ""
         st.rerun()
 
 
+# ---------- HISTORIAL ----------
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
+# Este placeholder queda dentro del área del chat, arriba de la barra
 chat_status_placeholder = st.empty()
 
 st.markdown("---")
 
-col1, col2, col3 = st.columns([8, 1, 1], vertical_alignment="bottom")
 
-with col1:
-    st.text_input(
-        "Escribe tu mensaje",
-        key="text_box",
-        label_visibility="collapsed",
-        placeholder="Escribe algo...",
-        on_change=queue_text_submit,
-    )
+# ---------- BARRA DE ENTRADA ----------
+col_left, col_right = st.columns([10, 1], vertical_alignment="bottom")
 
-with col2:
-    send_clicked = st.button("➤", use_container_width=True)
+with col_left:
+    with st.form("text_form", clear_on_submit=True):
+        input_col, send_col = st.columns([8, 1], vertical_alignment="bottom")
 
-with col3:
+        with input_col:
+            user_text = st.text_input(
+                "Escribe tu mensaje",
+                key="text_box",
+                label_visibility="collapsed",
+                placeholder="Escribe algo..."
+            )
+
+        with send_col:
+            send_clicked = st.form_submit_button("➤", use_container_width=True)
+
+with col_right:
     mic_result = one_click_mic(key="main_mic")
 
-if send_clicked:
-    queue_text_submit()
 
-# ---- procesar texto (Enter o botón)
-if st.session_state.pending_text:
-    user_text = st.session_state.pending_text
-    st.session_state.pending_text = None
+# ---------- TEXTO: enviar solo con Enter o botón ----------
+if send_clicked and user_text.strip():
+    user_text = user_text.strip()
 
-    st.session_state.messages.append(
-        {"role": "user", "content": user_text}
-    )
+    st.session_state.messages.append({
+        "role": "user",
+        "content": user_text
+    })
 
-    with st.chat_message("assistant"):
-        placeholder = st.empty()
-        placeholder.markdown("_Pensando..._")
-        respuesta = generar_respuesta(st.session_state.messages)
-        placeholder.markdown(respuesta)
+    with chat_status_placeholder.container():
+        with st.chat_message("assistant"):
+            status = st.empty()
+            status.markdown("_Pensando..._")
 
-    st.session_state.messages.append(
-        {"role": "assistant", "content": respuesta}
-    )
+    respuesta = generar_respuesta(st.session_state.messages)
+
+    with chat_status_placeholder.container():
+        with st.chat_message("assistant"):
+            st.markdown(respuesta)
+
+    st.session_state.messages.append({
+        "role": "assistant",
+        "content": respuesta
+    })
 
     st.session_state.last_audio_reply = None
+    chat_status_placeholder.empty()
     st.rerun()
 
-# ---- errores del mic
+
+# ---------- ERRORES DEL MIC ----------
 if mic_result["error"]:
     with chat_status_placeholder.container():
         with st.chat_message("assistant"):
             st.markdown(f"❌ Error del micrófono: {mic_result['error']}")
 
-# ---- procesar audio del componente
+
+# ---------- AUDIO DEL COMPONENTE ----------
 payload = mic_result["payload"]
 if payload:
     payload_signature = hashlib.sha256(
-        f"{payload.get('mime_type','')}|{payload.get('data_base64','')}".encode("utf-8")
+        f"{payload.get('mime_type', '')}|{payload.get('data_base64', '')}".encode("utf-8")
     ).hexdigest()
 
     if payload_signature != st.session_state.last_audio_payload_hash:
@@ -162,9 +166,10 @@ if payload:
                     st.markdown(f"❌ Error al transcribir: {e}")
 
         if transcripcion:
-            st.session_state.messages.append(
-                {"role": "user", "content": f"🎤 {transcripcion}"}
-            )
+            st.session_state.messages.append({
+                "role": "user",
+                "content": f"🎤 {transcripcion}"
+            })
 
             with chat_status_placeholder.container():
                 with st.chat_message("assistant"):
@@ -183,21 +188,27 @@ if payload:
             except Exception:
                 generated_audio = None
 
-            st.session_state.messages.append(
-                {"role": "assistant", "content": respuesta}
-            )
+            with chat_status_placeholder.container():
+                with st.chat_message("assistant"):
+                    st.markdown(respuesta)
+
+            st.session_state.messages.append({
+                "role": "assistant",
+                "content": respuesta
+            })
 
             st.session_state.last_audio_reply = generated_audio
             chat_status_placeholder.empty()
             st.rerun()
 
-# ---- autoplay sin reproductor visible
+
+# ---------- AUTOPLAY ----------
 if st.session_state.last_audio_reply:
     current_hash = hashlib.sha256(st.session_state.last_audio_reply).hexdigest()
 
     if current_hash != st.session_state.last_played_audio_hash:
         autoplay_audio(
             st.session_state.last_audio_reply,
-            st.session_state.audio_speed,
+            st.session_state.audio_speed
         )
         st.session_state.last_played_audio_hash = current_hash
